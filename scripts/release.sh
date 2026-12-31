@@ -45,7 +45,7 @@ hdiutil create -quiet -volname "Homewide" -srcfolder "$STAGE" -format UDZO "$OUT
 # The GPL asks for the source of the version people get. Personal QA notes and old builds stay out. The public repository gets exactly these files, never the whole folder.
 tar -czf "$OUT/$NAME-source.tar.gz" -C "$ROOT" --exclude .DS_Store --exclude xcuserdata \
   FineTune FineTuneTests FineTune.xcodeproj LICENSE README.md README.zh-CN.md FRIEND-GUIDE.md RELEASING.md CONTRIBUTING.md .gitignore \
-  assets guide HomewideIcon.icon scripts/release.sh scripts/safari-addon.sh scripts/safari-addon.entitlements
+  assets guide scripts/release.sh scripts/safari-addon.sh scripts/safari-addon.entitlements
 mkdir -p "$DD/source"; tar -xzf "$OUT/$NAME-source.tar.gz" -C "$DD/source"; private "$DD/source"
 # The keychain asks once before the signing key may be used. FEED=no stops here, for example to try a build first.
 [ "${FEED:-yes}" != no ] || { echo "RELEASE_OK (no feed) $OUT/$NAME.dmg"; exit 0; }

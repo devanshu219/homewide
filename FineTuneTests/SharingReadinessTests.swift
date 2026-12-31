@@ -2,6 +2,7 @@
 // What another person's Mac depends on: the log file, the problem report, our own update feed, other languages,
 // newly connected headphones and measuring a new AirPlay connection.
 import Foundation
+import AppKit
 import Testing
 @testable import FineTune
 
@@ -80,6 +81,19 @@ struct SharingReadinessTests {
     }
 
     // MARK: Updates and licence
+
+    @Test("The app icon is Homewide's blue speaker, not the original's black record")
+    func ownIcon() throws {
+        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 100, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4,
+                                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        icon.draw(in: NSRect(x: 0, y: 0, width: 100, height: 100))
+        NSGraphicsContext.restoreGraphicsState()
+        let edge = try #require(bitmap.colorAt(x: 18, y: 50))
+        #expect(edge.blueComponent > 0.6 && edge.redComponent < 0.5)
+    }
 
     @Test("Updates come from our own signed feed, never from the original FineTune")
     func ownFeed() throws {
