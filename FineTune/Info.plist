@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Homewide</string>
+	<key>CFBundleName</key>
+	<string>Homewide</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.devanshu.homewide</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>homewide</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Homewide tells Music and Spotify to play, pause or skip when you press those buttons in its menu.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Homewide needs access to control volume levels for individual applications.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Homewide uses Bluetooth to connect paired audio devices from the menu bar.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Listens to the test sounds that measure how late each speaker is, and keeps an output that has its own microphone in time with an AirPlay speaker. Nothing is saved.</string>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://devanshu219.github.io/homewide/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>g/Qo1K8mR2yfsftdpaC80E+rc9ZU+ix7ZjTHqhUPYLo=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+</dict>
+</plist>
