@@ -34,7 +34,8 @@ Each tab can have its own speakers, volume and playback buttons.
 
 1. Open **Settings** in the menu and turn on **Browser tabs**.
 2. **Chrome, Brave or Edge:** open the browser's Extensions page and turn on Developer mode. Click **Show add-on** in Homewide, then drag the folder "Homewide Tabs" onto that page. **Safari:** first turn on **Safari > Settings > Advanced > Show features for web developers**, then **Developer > Allow unsigned extensions**. Safari forgets that choice each time it quits. After that click **Open Safari settings** in Homewide, tick Homewide Tabs and allow it on every website.
-3. Reload the tabs that were already open. They now show under the browser in the menu.
+3. Click **Copy code** in Homewide's settings and paste the code into the page that Homewide Tabs opens in the browser. To see that page again, click the add-on's icon. The code keeps other programs from reading your tabs.
+4. Reload the tabs that were already open. They now show under the browser in the menu.
 
 Some sound cannot leave the browser: copy-protected music and films, live calls, and pages that play from another website. Homewide says so, and the tab keeps playing on the browser's speakers. A tab with its own speakers sounds a little later than its picture.
 

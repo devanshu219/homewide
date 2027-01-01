@@ -73,7 +73,8 @@ nonisolated enum OutputSyncPlanner {
         measured: Set<String> = []
     ) -> OutputSyncPlan {
         let active = Set(activeOutputs.map(\.uid))
-        let usedGains = gains.filter { active.contains($0.key) }
+        // Of every output, also those nothing plays on yet: an app that moves there needs the gain from the first sample.
+        let usedGains = gains
         guard alignmentEnabled else {
             return OutputSyncPlan(isActive: false, delayMsByUID: [:], clampedUIDs: [], gains: usedGains)
         }

@@ -215,6 +215,12 @@ final class MockDeviceVolumeProviding: DeviceVolumeProviding {
         return autoDetectedTiersByID[deviceID] ?? defaultTier
     }
 
+    /// Same rule as the real monitor.
+    func outputProcessingGain(for deviceID: AudioDeviceID) -> Float {
+        guard outputVolumeBackend(for: deviceID) == .software else { return 1 }
+        return muteStates[deviceID] == true ? 0 : volumes[deviceID] ?? 1
+    }
+
     var applyTierOverrideChangeCalls: [AudioDeviceID] = []
     func applyTierOverrideChange(for deviceID: AudioDeviceID) {
         applyTierOverrideChangeCalls.append(deviceID)

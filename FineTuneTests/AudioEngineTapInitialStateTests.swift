@@ -57,6 +57,8 @@ final class RecordingProcessTapController: ProcessTapControlling {
     var audioLevel: Float = 0.0
     private(set) var currentDeviceUIDs: [String]
     var failsNextUpdate = false
+    /// The volume while the sound moves to other outputs.
+    private(set) var volumesDuringSwitch: [Float] = []
     var currentDeviceUID: String? { currentDeviceUIDs.first }
     var tapSourceDeviceUID: String? = nil
 
@@ -94,10 +96,12 @@ final class RecordingProcessTapController: ProcessTapControlling {
     }
 
     func switchDevice(to newDeviceUID: String, preferredTapSourceDeviceUID: String?, sourceDeviceDead: Bool) async throws {
+        volumesDuringSwitch.append(volume)
         currentDeviceUIDs = [newDeviceUID]
     }
 
     func updateDevices(to newDeviceUIDs: [String], preferredTapSourceDeviceUID: String?, sourceDeviceDead: Bool) async throws {
+        volumesDuringSwitch.append(volume)
         if failsNextUpdate { failsNextUpdate = false; throw CancellationError() }
         currentDeviceUIDs = newDeviceUIDs
     }
@@ -210,6 +214,27 @@ private final class TapBox {
 @Suite("AudioEngine.tapInitialState — first-sound fix (PR-1)")
 @MainActor
 struct AudioEngineTapInitialStateTests {
+
+    @Test("Moving to an output without its own volume is never louder than before or after")
+    func noLoudMoment() async throws {
+        let fix = makeFixture(deviceVolume: 1)
+        let tv = AudioDevice(id: AudioDeviceID(98), uid: "uid-tv", name: "TV", icon: nil, supportsAutoEQ: false)
+        fix.deviceMonitor.addOutputDevice(tv)
+        fix.deviceVolume.volumes[tv.id] = 0.1
+        fix.deviceVolume.autoDetectedTiersByID[tv.id] = .software
+        fix.engine.setDevice(for: fix.app, deviceUID: fix.device.uid)
+        let tap = try #require(fix.lastTap())
+        let loud = tap.volume
+        fix.engine.setDevice(for: fix.app, deviceUID: tv.uid)
+        for _ in 0..<100 where tap.currentDeviceUIDs != [tv.uid] { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let quiet = tap.volume
+        #expect(quiet < loud)
+        #expect(tap.volumesDuringSwitch == [quiet])
+        fix.engine.setDevice(for: fix.app, deviceUID: fix.device.uid)
+        for _ in 0..<100 where tap.volume != loud { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(tap.volumesDuringSwitch == [quiet, quiet] && tap.volume == loud)
+    }
 
     // MARK: Single-knob derivation
 

@@ -1364,7 +1364,8 @@ final class ProcessTapController: ProcessTapControlling {
         let rampTimeSeconds: Float = 0.030
         secondaryRampCoefficient = 1 - exp(-1 / (Float(sampleRate) * rampTimeSeconds))
 
-        _secondaryCurrentVolume = _primaryCurrentVolume
+        // Not louder than the volume for the new output, which can be set before the switch.
+        _secondaryCurrentVolume = min(_primaryCurrentVolume, _volume)
 
         // Create independent EQ processors for the secondary tap.
         // Each tap needs its own biquad delay buffers — sharing would corrupt filter state
@@ -1659,6 +1660,18 @@ final class ProcessTapController: ProcessTapControlling {
         primaryResources.destroy()
     }
 
+    /// Loudest sample of every channel, at most 1. The output gate stays shut without it, so sound that is only on the
+    /// right must count too. RT-safe.
+    nonisolated static func peak(of buffers: UnsafeMutableAudioBufferListPointer) -> Float {
+        var peak: Float = 0
+        for buffer in buffers {
+            guard let data = buffer.mData else { continue }
+            let samples = data.assumingMemoryBound(to: Float.self)
+            for i in 0..<Int(buffer.mDataByteSize) / MemoryLayout<Float>.size { peak = max(peak, abs(samples[i])) }
+        }
+        return min(peak, 1)
+    }
+
     /// Advance the output-gate state machine for one buffer and return the multiplier
     /// to apply to this buffer's output. Pure function; no class state. RT-safe:
     /// no allocations, no locks, no Foundation. One `cos` per buffer (not per sample).
@@ -1920,22 +1933,14 @@ final class ProcessTapController: ProcessTapControlling {
         }
 
         // Track peak level for VU meter
-        var maxPeak: Float = 0.0
         var totalSamplesThisBuffer: Int = 0
         for inputBuffer in inputBuffers {
-            guard let inputData = inputBuffer.mData else { continue }
-            let inputSamples = inputData.assumingMemoryBound(to: Float.self)
-            let channels = max(1, Int(inputBuffer.mNumberChannels))
-            let sampleCount = Int(inputBuffer.mDataByteSize) / MemoryLayout<Float>.size
+            guard inputBuffer.mData != nil else { continue }
             if totalSamplesThisBuffer == 0 {
-                totalSamplesThisBuffer = sampleCount / channels
-            }
-            for i in stride(from: 0, to: sampleCount, by: channels) {
-                let absSample = abs(inputSamples[i])
-                if absSample > maxPeak { maxPeak = absSample }
+                totalSamplesThisBuffer = Int(inputBuffer.mDataByteSize) / MemoryLayout<Float>.size / max(1, Int(inputBuffer.mNumberChannels))
             }
         }
-        let rawPeak = min(maxPeak, 1.0)
+        let rawPeak = Self.peak(of: inputBuffers)
 
         if isPrimary {
             _peakLevel = _peakLevel + levelSmoothingFactor * (rawPeak - _peakLevel)

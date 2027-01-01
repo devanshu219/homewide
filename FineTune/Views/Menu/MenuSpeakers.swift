@@ -32,16 +32,37 @@ struct MenuSpeakerGroup: View {
                 )
                 .id(PopupKeyboardNavModel.RowID.device(uid: speaker.uid))
             }
-            if !engine.hasAirPlayOutput, let homePod = engine.airPlayConnector.preferredSpeaker {
-                MenuConnectRow(name: homePod, symbol: "homepod.fill", isBusy: engine.airPlayConnector.isBusy, message: engine.airPlayConnector.errorMessage) {
-                    Task { await engine.connectAirPlayForEverything(homePod) }
-                }
-            }
+            MenuAirPlayRows(engine: engine, connected: speakers)
             MenuOtherSpeakers(engine: engine, connected: speakers)
             if !engine.speakersToAlign.isEmpty { MenuSyncRow(engine: engine) }
         }
         .padding(MenuStyle.rowPadding)
         .menuGroup()
+        .onAppear { engine.airPlayConnector.browser.start() }
+        .onDisappear { engine.airPlayConnector.browser.stop() }
+    }
+}
+
+/// Every AirPlay speaker and TV on the network that is not connected. macOS plays on one of them at a time.
+private struct MenuAirPlayRows: View {
+    let engine: AudioEngine
+    let connected: [AudioDevice]
+
+    var body: some View {
+        let connector = engine.airPlayConnector!
+        let playing = connected.filter(\.isAirPlay).map(\.name)
+        let others = connector.knownSpeakers.filter { name in !playing.contains { SoundSettingsAirPlay.isSameSpeaker($0, name) } }
+        ForEach(others, id: \.self) { name in
+            MenuConnectRow(name: name, symbol: connector.symbol(for: name), isBusy: connector.phase == .connecting(name),
+                           message: connector.failedSpeaker == name ? connector.errorMessage : nil) {
+                Task { await engine.connectAirPlayForEverything(name) }
+            }
+            .disabled(connector.isBusy)
+        }
+        if connector.browser.isDenied {
+            Text("To see every AirPlay speaker and TV, turn on Homewide in System Settings > Privacy & Security > Local Network.")
+                .font(.caption).foregroundStyle(MenuStyle.secondaryText).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -146,7 +167,7 @@ struct MenuConnectRow: View {
     }
 }
 
-/// Speakers macOS knows but does not play on: other HomePods and paired Bluetooth devices.
+/// Speakers macOS knows but does not play on: paired Bluetooth devices, and a search in System Settings.
 private struct MenuOtherSpeakers: View {
     let engine: AudioEngine
     let connected: [AudioDevice]
@@ -158,7 +179,6 @@ private struct MenuOtherSpeakers: View {
         // Compared by name: Bluetooth and Core Audio report a new connection at different moments.
         let paired = bluetooth.isBluetoothOn ? bluetooth.pairedDevices.filter { !names.contains($0.name) } : []
         let connector = engine.airPlayConnector!
-        let homePods = engine.hasAirPlayOutput ? [] : connector.knownSpeakers.filter { $0 != connector.preferredSpeaker }
         VStack(alignment: .leading, spacing: 0) {
             Button { withAnimation(DesignTokens.Animation.expand) { isExpanded.toggle() } } label: {
                 HStack(spacing: 6) {
@@ -174,19 +194,13 @@ private struct MenuOtherSpeakers: View {
             .buttonStyle(.plain)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             if isExpanded {
-                ForEach(homePods, id: \.self) { name in
-                    MenuConnectRow(name: name, symbol: "homepod.fill", isBusy: connector.phase == .connecting(name),
-                                   message: connector.failedSpeaker == name ? connector.errorMessage : nil) {
-                        Task { await engine.connectAirPlayForEverything(name) }
-                    }
-                }
                 ForEach(paired) { device in
                     MenuConnectRow(name: device.name, symbol: "headphones", isBusy: bluetooth.connectingIDs.contains(device.id),
                                    message: bluetooth.connectionErrors[device.id]) { bluetooth.connect(device: device) }
                 }
                 if !engine.hasAirPlayOutput {
                     MenuConnectRow(name: "HomePod or AirPlay", symbol: "airplayaudio", isBusy: connector.phase == .scanning,
-                                   message: connector.knownSpeakers.isEmpty ? connector.errorMessage : nil, action: "Find") {
+                                   message: connector.failedSpeaker == nil ? connector.errorMessage : nil, action: "Find") {
                         Task { await connector.refreshSpeakers() }
                     }
                 } else if paired.isEmpty {

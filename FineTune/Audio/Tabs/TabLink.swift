@@ -4,7 +4,8 @@ import Network
 import os
 
 /// The local connection that the browser add-on opens. It accepts this Mac only, and only browser add-ons: a web page
-/// cannot fake the `Origin` that the browser sends.
+/// cannot fake the `Origin` that the browser sends. Another program or add-on can, so both sides must also know the
+/// pairing code before anything else is said.
 @MainActor
 final class TabLink {
     nonisolated static let port: UInt16 = 47831
@@ -23,7 +24,15 @@ final class TabLink {
     private let sinks = OSAllocatedUnfairLock<[String: @Sendable (Data) -> Void]>(initialState: [:])
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Homewide", category: "TabLink")
 
-    init(port: UInt16 = TabLink.port) { self.port = port }
+    private let code: () throws -> String
+    /// What the other side has to answer, and the connections that did.
+    private var challenges: [Int: String] = [:]
+    private var trusted: Set<Int> = []
+
+    init(port: UInt16 = TabLink.port, code: @escaping () throws -> String = { try TabSecret.load() }) {
+        self.port = port
+        self.code = code
+    }
 
     nonisolated static func isAllowed(origin: String?) -> Bool {
         guard let origin else { return false }
@@ -86,13 +95,11 @@ final class TabLink {
         connection.stateUpdateHandler = { [weak self, sinks] state in
             switch state {
             case .ready:
-                Self.onMain {
-                    if case .hostPort(_, let remote) = connection.endpoint { self?.onOpen?(id, remote.rawValue) }
-                }
                 Self.receive(from: connection, id: id, sinks: sinks) { message in
                     Self.onMain {
                         guard let self, self.connections[id] != nil else { return }
-                        if let message { self.onMessage?(id, message) } else { self.close(id) }
+                        guard let message else { return self.close(id) }
+                        if self.trusted.contains(id) { self.onMessage?(id, message) } else { self.greet(id, message) }
                     }
                 }
             case .failed, .cancelled: Self.onMain { self?.close(id) }
@@ -100,6 +107,30 @@ final class TabLink {
             }
         }
         connection.start(queue: queue)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if let self, !self.trusted.contains(id) { self.close(id) }
+        }
+    }
+
+    /// hello -> prove -> proof -> ready. Anything else from a stranger ends the connection.
+    private func greet(_ id: Int, _ message: TabMessage) {
+        do {
+            if message.type == "hello", challenges[id] == nil, let theirs = message.nonce, (16...64).contains(theirs.count) {
+                let ours = TabSecret.random(), challenge = "\(theirs)|\(ours)"
+                challenges[id] = challenge
+                return send(["type": "prove", "nonce": ours, "proof": TabSecret.proof("homewide", challenge, code: try code())], to: id)
+            }
+            if message.type == "proof", let challenge = challenges[id], TabSecret.isValid(message.proof, "add-on", challenge, code: try code()) {
+                trusted.insert(id)
+                if case .hostPort(_, let remote) = connections[id]?.endpoint { onOpen?(id, remote.rawValue) }
+                return send(["type": "ready"], to: id)
+            }
+            logger.warning("Browser link refused: it does not know the pairing code")
+        } catch {
+            logger.error("Browser link has no pairing code: \(error.localizedDescription, privacy: .public)")
+        }
+        close(id)
     }
 
     /// Unlike tasks, blocks on the main queue keep their order.
@@ -126,6 +157,7 @@ final class TabLink {
     private func close(_ id: Int) {
         guard let connection = connections.removeValue(forKey: id) else { return }
         connection.cancel()
-        onClose?(id)
+        challenges[id] = nil
+        if trusted.remove(id) != nil { onClose?(id) }
     }
 }

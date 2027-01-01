@@ -34,6 +34,9 @@ struct TabMessage: Decodable {
     var rate: Double?
     var data: String?
     var reason: String?
+    /// Only while the two sides prove who they are, see `TabSecret`.
+    var nonce: String?
+    var proof: String?
 }
 
 extension BrowserTab {

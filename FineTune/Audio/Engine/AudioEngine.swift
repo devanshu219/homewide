@@ -315,7 +315,8 @@ final class AudioEngine {
         // Wire callbacks — needed for both test and production mode
         wireCallbacks()
 
-        let connector = AirPlayConnector(settings: manager, isConnected: { [weak self] in self?.hasAirPlayOutput ?? false })
+        let connector = AirPlayConnector(settings: manager, isConnected: { [weak self] in self?.hasAirPlayOutput ?? false },
+                                         session: { [weak self] in self?.outputDevices.first(where: \.isAirPlay)?.uid })
         connector.onConnected = { [weak self] _ in self?.applyPreferredAirPlayName() }
         airPlayConnector = connector
         applyPreferredAirPlayName()
@@ -1486,7 +1487,32 @@ final class AudioEngine {
     /// Single-device-routed apps on `.software`-backed devices always receive the
     /// device's software gain; multi-destination routing keeps `appGain` alone
     /// because per-device software gain has no unambiguous meaning across fan-out.
+    /// Outputs an app is moving to right now.
+    private var nextOutputs: [pid_t: [String]] = [:]
+
+    /// Moves an app to other outputs without a loud moment: an output without a volume control of its own would play at
+    /// full volume until the app's own volume is lowered, so that comes first.
+    private func move(_ tap: any ProcessTapControlling, to uids: [String], _ switchOutputs: () async throws -> Void) async throws {
+        let pid = tap.app.id
+        nextOutputs[pid] = uids
+        tap.volume = effectiveVolume(for: pid, deviceUIDs: tap.currentDeviceUIDs)
+        defer { if nextOutputs[pid] == uids { nextOutputs[pid] = nil } }
+        do {
+            try await switchOutputs()
+        } catch {
+            if nextOutputs[pid] == uids { nextOutputs[pid] = nil }
+            tap.volume = effectiveVolume(for: pid, deviceUIDs: tap.currentDeviceUIDs)
+            throw error
+        }
+    }
+
+    /// While an app moves, the lower of the volumes for its old and its new outputs.
     private func effectiveVolume(for pid: pid_t, deviceUIDs: [String]? = nil) -> Float {
+        let now = volume(for: pid, on: deviceUIDs)
+        return nextOutputs[pid].map { min(now, volume(for: pid, on: $0)) } ?? now
+    }
+
+    private func volume(for pid: pid_t, on deviceUIDs: [String]?) -> Float {
         let appGain = volumeState.getVolume(for: pid) * volumeState.getBoost(for: pid).rawValue
 
         guard let resolvedUIDs = deviceUIDs, resolvedUIDs.count == 1,
@@ -1772,7 +1798,7 @@ final class AudioEngine {
         if let tap = taps[app.id] {
             Task {
                 do {
-                    try await tap.switchDevice(to: targetUID, preferredTapSourceDeviceUID: preferredTapSourceUID)
+                    try await self.move(tap, to: [targetUID]) { try await tap.switchDevice(to: targetUID, preferredTapSourceDeviceUID: preferredTapSourceUID) }
                     self.applyTapOutputState(to: tap, for: app.id, deviceUIDs: [targetUID])
                     self.applyAutoEQToTap(tap)
                     self.logger.debug("Switched \(app.name) to device: \(targetUID)")
@@ -1892,7 +1918,7 @@ final class AudioEngine {
             if tap.currentDeviceUIDs != deviceUIDs {
                 do {
                     let preferredTapSourceUID = preferredTapSourceDeviceUID(forOutputUIDs: deviceUIDs, isFollowsDefault: followsDefault.contains(app.id))
-                    try await tap.updateDevices(to: deviceUIDs, preferredTapSourceDeviceUID: preferredTapSourceUID)
+                    try await move(tap, to: deviceUIDs) { try await tap.updateDevices(to: deviceUIDs, preferredTapSourceDeviceUID: preferredTapSourceUID) }
                     applyTapOutputState(to: tap, for: app.id, deviceUIDs: deviceUIDs)
                     applyAutoEQToTap(tap)
                     logger.debug("Updated \(app.name) to \(deviceUIDs.count) device(s)")
@@ -2067,7 +2093,7 @@ final class AudioEngine {
                 let preferredSource = preferredTapSourceDeviceUID(forOutputUIDs: [deviceUID], isFollowsDefault: followsDefault.contains(app.id))
                 Task {
                     do {
-                        try await existingTap.switchDevice(to: deviceUID, preferredTapSourceDeviceUID: preferredSource)
+                        try await self.move(existingTap, to: [deviceUID]) { try await existingTap.switchDevice(to: deviceUID, preferredTapSourceDeviceUID: preferredSource) }
                         self.applyTapOutputState(to: existingTap, for: app.id, deviceUIDs: [deviceUID])
                         self.applyAutoEQToTap(existingTap)
                     } catch {
@@ -2213,7 +2239,7 @@ final class AudioEngine {
             for (app, tap) in tapsToSwitch {
                 do {
                     let preferredTapSourceUID = self.preferredTapSourceDeviceUID(forOutputUIDs: [targetUID], isFollowsDefault: true)
-                    try await tap.switchDevice(to: targetUID, preferredTapSourceDeviceUID: preferredTapSourceUID)
+                    try await self.move(tap, to: [targetUID]) { try await tap.switchDevice(to: targetUID, preferredTapSourceDeviceUID: preferredTapSourceUID) }
                     self.applyTapOutputState(to: tap, for: app.id, deviceUIDs: [targetUID])
                     self.applyAutoEQToTap(tap)
                 } catch {
@@ -2299,7 +2325,7 @@ final class AudioEngine {
                 for (tap, fallbackUID) in singleModeTapsToSwitch {
                     await self.withExclusiveTapUpdate(for: tap.app) { do {
                         let preferredTapSourceUID = self.preferredTapSourceDeviceUID(forOutputUIDs: [fallbackUID], isFollowsDefault: true)
-                        try await tap.switchDevice(to: fallbackUID, preferredTapSourceDeviceUID: preferredTapSourceUID, sourceDeviceDead: true)
+                        try await self.move(tap, to: [fallbackUID]) { try await tap.switchDevice(to: fallbackUID, preferredTapSourceDeviceUID: preferredTapSourceUID, sourceDeviceDead: true) }
                         self.applyTapOutputState(to: tap, for: tap.app.id, deviceUIDs: [fallbackUID])
                         self.applyAutoEQToTap(tap)
                     } catch {
@@ -2312,7 +2338,7 @@ final class AudioEngine {
                 for (tap, remainingUIDs) in multiModeTapsToUpdate {
                     await self.withExclusiveTapUpdate(for: tap.app) { do {
                         let preferredTapSourceUID = self.preferredTapSourceDeviceUID(forOutputUIDs: remainingUIDs, isFollowsDefault: self.followsDefault.contains(tap.app.id))
-                        try await tap.updateDevices(to: remainingUIDs, preferredTapSourceDeviceUID: preferredTapSourceUID, sourceDeviceDead: true)
+                        try await self.move(tap, to: remainingUIDs) { try await tap.updateDevices(to: remainingUIDs, preferredTapSourceDeviceUID: preferredTapSourceUID, sourceDeviceDead: true) }
                         self.applyTapOutputState(to: tap, for: tap.app.id, deviceUIDs: remainingUIDs)
                         self.logger.debug("Removed \(deviceName) from \(tap.app.name) multi-device output")
                     } catch {
@@ -2376,7 +2402,7 @@ final class AudioEngine {
                 for tap in tapsToSwitch {
                     do {
                         let preferredTapSourceUID = self.preferredTapSourceDeviceUID(forOutputUIDs: [deviceUID], isFollowsDefault: false)
-                        try await tap.switchDevice(to: deviceUID, preferredTapSourceDeviceUID: preferredTapSourceUID)
+                        try await self.move(tap, to: [deviceUID]) { try await tap.switchDevice(to: deviceUID, preferredTapSourceDeviceUID: preferredTapSourceUID) }
                         self.applyTapOutputState(to: tap, for: tap.app.id, deviceUIDs: [deviceUID])
                         self.applyAutoEQToTap(tap)
                     } catch {

@@ -7,6 +7,7 @@ struct BrowserTabsSection: View {
     @Bindable var settings: SettingsManager
     let tabs: BrowserTabs
     @State private var errorMessage: String?
+    @State private var isCopied = false
 
     var body: some View {
         Section {
@@ -33,6 +34,12 @@ struct BrowserTabsSection: View {
                         Text("Tick Homewide Tabs, allow it on every website, then reload the tabs that are already open.")
                     }
                 }
+                LabeledContent {
+                    Button(isCopied ? "Copied" : "Copy code") { copyCode() }
+                } label: {
+                    Text("Pairing code")
+                    Text("Paste it once into the page that Homewide Tabs opens in each browser. To see that page again, click the add-on’s icon.")
+                }
                 Text(status)
                 if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
             }
@@ -48,6 +55,19 @@ struct BrowserTabsSection: View {
         SFSafariApplication.showPreferencesForExtension(withIdentifier: BrowserAddOn.safariID) { error in
             let text = error.map { "Safari could not show the add-on: \($0.localizedDescription)" }
             Task { @MainActor in errorMessage = text }
+        }
+    }
+
+    private func copyCode() {
+        do {
+            let code = try TabSecret.load()
+            NSPasteboard.general.clearContents()
+            // Clipboard managers leave out what is marked like this.
+            NSPasteboard.general.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+            isCopied = NSPasteboard.general.setString(code, forType: .string)
+            errorMessage = nil
+        } catch {
+            errorMessage = "The pairing code could not be saved: \(error.localizedDescription)"
         }
     }
 
@@ -68,7 +88,7 @@ enum BrowserAddOn {
         Bundle.main.builtInPlugInsURL.map { FileManager.default.fileExists(atPath: $0.appending(path: "HomewideTabs.appex").path) } ?? false
     }
 
-    static let files = ["manifest.json", "background.js", "content.js", "capture.js", "tab-icon.png"]
+    static let files = ["manifest.json", "background.js", "content.js", "capture.js", "pair.html", "pair.js", "tab-icon.png"]
 
     static func install(in folder: URL = .applicationSupportDirectory.appending(path: "Homewide")) throws -> URL {
         let target = folder.appending(path: "Homewide Tabs")

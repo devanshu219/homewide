@@ -31,8 +31,9 @@ struct BrowserTabsTests {
         var players: [FakePlayer] { made.players }
         private let made: Made
         let tab = "homewide.tab.com.test.browser.7.0"
+        static let code = TabSecret.random()
 
-        init(memory: Duration = .seconds(60), origin: String = "chrome-extension://\(TabLink.chromiumAddOnID)") async throws {
+        init(memory: Duration = .seconds(60), origin: String = "chrome-extension://\(TabLink.chromiumAddOnID)", paired: Bool = true) async throws {
             Self.nextPort += 1
             settings.appSettings.browserTabs = true
             let devices = MockAudioDeviceMonitor()
@@ -45,7 +46,7 @@ struct BrowserTabsTests {
             )
             let made = Made()
             self.made = made
-            tabs = BrowserTabs(link: TabLink(port: Self.nextPort), memory: memory, findBrowser: { _ in "com.test.browser" }, makePlayer: { _ in
+            tabs = BrowserTabs(link: TabLink(port: Self.nextPort, code: { Self.code }), memory: memory, findBrowser: { _ in "com.test.browser" }, makePlayer: { _ in
                 let player = FakePlayer(); made.players.append(player); return player
             })
             var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(Self.nextPort)")!)
@@ -55,7 +56,27 @@ struct BrowserTabsTests {
             tabs.attach(engine)
             try await Task.sleep(for: .milliseconds(200))
             socket.resume()
+            if paired {
+                try await hello()
+                #expect(try await answer(with: Self.code)["type"] as? String == "ready")
+            }
         }
+
+        private var challenge = ""
+        /// Starts the greeting and returns Homewide's own proof.
+        @discardableResult
+        func hello() async throws -> String {
+            try await say(#"{"type":"hello","id":"","nonce":"0123456789abcdef"}"#)
+            let reply = try await next()
+            #expect(reply["type"] as? String == "prove")
+            challenge = "0123456789abcdef|\(reply["nonce"] as? String ?? "")"
+            return reply["proof"] as? String ?? ""
+        }
+        func answer(with code: String) async throws -> [String: Any] {
+            try await say(#"{"type":"proof","id":"","proof":"\#(TabSecret.proof("add-on", challenge, code: code))"}"#)
+            return try await next()
+        }
+        func isGenuine(_ proof: String) -> Bool { TabSecret.isValid(proof, "homewide", challenge, code: Self.code) }
 
         func say(_ json: String) async throws { try await socket.send(.string(json)) }
         func state(playing: Bool = true, capturing: Bool = false) async throws {
@@ -78,10 +99,39 @@ struct BrowserTabsTests {
         for origin in [nil, "", "https://evil.test", "http://127.0.0.1", "null", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] {
             #expect(!TabLink.isAllowed(origin: origin))
         }
-        let world = try await World(origin: "https://evil.test")
+        let world = try await World(origin: "https://evil.test", paired: false)
         await #expect(throws: (any Error).self) { try await world.state(); _ = try await world.next() }
         #expect(world.tabs.tabs.isEmpty)
         world.close()
+    }
+
+    @Test("another program or add-on gets nothing without the pairing code")
+    func strangers() async throws {
+        let silent = try await World(paired: false)
+        try await silent.state()
+        await #expect(throws: (any Error).self) { _ = try await silent.next() }
+        let wrong = try await World(paired: false)
+        try await wrong.hello()
+        await #expect(throws: (any Error).self) { _ = try await wrong.answer(with: TabSecret.random()) }
+        let mirror = try await World(paired: false)
+        let proof = try await mirror.hello()
+        #expect(mirror.isGenuine(proof))
+        try await mirror.say(#"{"type":"proof","id":"","proof":"\#(proof)"}"#)
+        await #expect(throws: (any Error).self) { _ = try await mirror.next() }
+        for world in [silent, wrong, mirror] {
+            #expect(world.tabs.tabs.isEmpty && world.tabs.connectedBrowsers.isEmpty)
+            world.close()
+        }
+    }
+
+    @Test("the pairing code stays the same and only this user can read it")
+    func code() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let code = try TabSecret.load(from: folder)
+        #expect(code.count >= 40 && code != TabSecret.random())
+        #expect(try TabSecret.load(from: folder) == code)
+        let attributes = try FileManager.default.attributesOfItem(atPath: folder.appending(path: "tab-pairing-code").path)
+        #expect(attributes[.posixPermissions] as? Int == 0o600)
     }
 
     @Test("a tab is listed under its browser and told what to do")

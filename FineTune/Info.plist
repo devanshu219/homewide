@@ -25,6 +25,12 @@
 	<string>Homewide needs access to control volume levels for individual applications.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Homewide uses Bluetooth to connect paired audio devices from the menu bar.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Homewide looks for AirPlay speakers and TVs on your network, so you can play on them from its menu.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Listens to the test sounds that measure how late each speaker is, and keeps an output that has its own microphone in time with an AirPlay speaker. Nothing is saved.</string>
 	<key>SUAutomaticallyUpdate</key>
@@ -37,5 +43,7 @@
 	<string>g/Qo1K8mR2yfsftdpaC80E+rc9ZU+ix7ZjTHqhUPYLo=</string>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

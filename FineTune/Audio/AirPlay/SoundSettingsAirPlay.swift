@@ -52,6 +52,12 @@ enum SoundSettingsAirPlay {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
+    /// A TV can announce itself with another apostrophe or space than the Sound list shows, so only letters and digits count.
+    nonisolated static func isSameSpeaker(_ a: String, _ b: String) -> Bool {
+        func key(_ name: String) -> String { String(name.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains)) }
+        return a == b || (!key(a).isEmpty && key(a) == key(b))
+    }
+
     // MARK: Public API
 
     nonisolated static var isTrusted: Bool { AXIsProcessTrusted() }
@@ -89,10 +95,10 @@ enum SoundSettingsAirPlay {
         guard let session = await openSoundPane() else { return .failure(.settingsUnavailable) }
         defer { session.close() }
         let isTarget: ([TableRow]) -> Bool = { rows in
-            rows.contains { isAirPlay($0.row) && $0.row.name == name }
+            rows.contains { isAirPlay($0.row) && isSameSpeaker($0.row.name, name) }
         }
         guard let table = await session.waitForRows(timeout: 25, isComplete: isTarget) else { return .failure(.settingsUnavailable) }
-        guard let target = table.first(where: { isAirPlay($0.row) && $0.row.name == name }) else { return .failure(.speakerNotListed(name)) }
+        guard let target = table.first(where: { isAirPlay($0.row) && isSameSpeaker($0.row.name, name) }) else { return .failure(.speakerNotListed(name)) }
         let status = AXUIElementSetAttributeValue(target.element, kAXSelectedAttribute as CFString, kCFBooleanTrue)
         guard status == .success else { return .failure(.selectionFailed) }
         // Give macOS a moment to start the connection before the pane is closed.

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Pair with Homewide</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui; }
+  body { max-width: 30rem; margin: 12vh auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; }
+  input, button { font: inherit; padding: .5rem .7rem; box-sizing: border-box; }
+  input { width: 100%; margin: .3rem 0 .8rem; }
+</style>
+<h1>Pair with Homewide</h1>
+<p>In Homewide, open Settings, find Browser tabs and click Copy code. Then paste the code here.</p>
+<form>
+  <label for="code">Pairing code</label>
+  <input id="code" type="password" autocomplete="off" required minlength="40" autofocus>
+  <button>Pair</button>
+</form>
+<p role="status"></p>
+<script src="pair.js"></script>
+</html>

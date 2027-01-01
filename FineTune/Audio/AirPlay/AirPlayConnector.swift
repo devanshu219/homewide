@@ -22,8 +22,14 @@ final class AirPlayConnector {
     /// The speaker the last failed attempt was for, so its message is shown on its own row.
     private(set) var failedSpeaker: String?
 
+    /// What is on the network right now. Searches only while the menu is open.
+    let browser = AirPlayBrowser()
+
     private let settings: SettingsManager
     private let isConnected: () -> Bool
+    /// Changes with every AirPlay connection, so moving from one speaker to another is noticed. nil when none is connected.
+    private let session: () -> String?
+    private let logger = Logger(subsystem: "com.devanshu.homewide", category: "AirPlayConnector")
     private let listSpeakers: () async -> Result<[String], SoundSettingsAirPlay.Failure>
     private let connectSpeaker: (String) async -> Result<Void, SoundSettingsAirPlay.Failure>
     private let requestTrust: () -> Void
@@ -34,6 +40,7 @@ final class AirPlayConnector {
     init(
         settings: SettingsManager,
         isConnected: @escaping () -> Bool,
+        session: @escaping () -> String? = { nil },
         listSpeakers: @escaping () async -> Result<[String], SoundSettingsAirPlay.Failure> = { await SoundSettingsAirPlay.listSpeakers() },
         connectSpeaker: @escaping (String) async -> Result<Void, SoundSettingsAirPlay.Failure> = { await SoundSettingsAirPlay.connect(name: $0) },
         requestTrust: @escaping () -> Void = { SoundSettingsAirPlay.requestTrust() },
@@ -41,21 +48,27 @@ final class AirPlayConnector {
     ) {
         self.settings = settings
         self.isConnected = isConnected
+        self.session = session
         self.listSpeakers = listSpeakers
         self.connectSpeaker = connectSpeaker
         self.requestTrust = requestTrust
         self.connectTimeout = connectTimeout
     }
 
-    /// The speakers read from System Settings, plus the one connected last even if the list was never read.
+    /// The speakers on the network, else those read from System Settings, plus the one connected last.
     var knownSpeakers: [String] {
-        let known = settings.appSettings.knownAirPlaySpeakers
+        let found = browser.receivers.map(\.name)
+        let known = found.isEmpty ? settings.appSettings.knownAirPlaySpeakers : found
         if let last = settings.appSettings.lastAirPlaySpeaker, !known.contains(last) { return [last] + known }
         return known
     }
 
     /// The speaker used last, else the first one found.
     var preferredSpeaker: String? { settings.appSettings.lastAirPlaySpeaker ?? knownSpeakers.first }
+
+    func symbol(for speaker: String) -> String {
+        browser.receivers.first { $0.name == speaker }?.symbol ?? "homepod.fill"
+    }
 
     var isBusy: Bool {
         switch phase {
@@ -73,6 +86,7 @@ final class AirPlayConnector {
     func refreshSpeakers() async {
         guard !isBusy else { return }
         phase = .scanning
+        failedSpeaker = nil
         switch await listSpeakers() {
         case .success(let names):
             if !names.isEmpty { remember(names) }
@@ -93,19 +107,24 @@ final class AirPlayConnector {
         }
         phase = .connecting(speaker)
         failedSpeaker = speaker
+        let before = session()
+        logger.info("[AIRPLAY] Connecting \(speaker)")
         switch await connectSpeaker(speaker) {
         case .failure(let failure):
+            logger.warning("[AIRPLAY] \(speaker) not connected: \(String(describing: failure), privacy: .public)")
             if failure == .notTrusted, asksForAccess { requestTrust() }
             phase = .failed(Self.message(for: failure, speaker: speaker))
         case .success:
-            if await waitUntilConnected() {
+            if await waitUntilConnected(replacing: before) {
+                logger.info("[AIRPLAY] \(speaker) connected")
                 var appSettings = settings.appSettings
                 appSettings.lastAirPlaySpeaker = speaker
                 settings.appSettings = appSettings
                 phase = .idle
                 onConnected?(speaker)
             } else {
-                phase = .failed("\(speaker) did not connect. Check that it is on and nearby, then try again.")
+                logger.warning("[AIRPLAY] \(speaker) was selected but no output appeared")
+                phase = .failed("\(speaker) did not connect. Check that it is on. A TV may show a code to type on the Mac.")
             }
         }
     }
@@ -123,13 +142,14 @@ final class AirPlayConnector {
         settings.appSettings = appSettings
     }
 
-    private func waitUntilConnected() async -> Bool {
+    private func waitUntilConnected(replacing before: String?) async -> Bool {
+        func isNew() -> Bool { isConnected() && (before == nil || session() != before) }
         let deadline = ContinuousClock.now + connectTimeout
         while ContinuousClock.now < deadline {
-            if isConnected() { return true }
+            if isNew() { return true }
             try? await Task.sleep(for: .milliseconds(300))
         }
-        return isConnected()
+        return isNew()
     }
 
     static func message(for failure: SoundSettingsAirPlay.Failure, speaker: String?) -> String {

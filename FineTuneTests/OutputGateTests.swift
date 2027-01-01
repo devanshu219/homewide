@@ -4,6 +4,7 @@
 // 0 = armed (muted), 1 = ramping (half-cosine fade-in), 2 = open.
 
 import Testing
+import AudioToolbox
 import Foundation
 @testable import FineTune
 
@@ -15,6 +16,23 @@ private let aboveThreshold: Float = 0.01     // 100× threshold → non-silent
 private let defaultRampSamples: Float = 1920          // 40 ms @ 48 kHz
 private let defaultSilenceHold: Int32 = 9600          // 200 ms @ 48 kHz
 private let cosineTolerance: Float = 1e-5
+
+// MARK: - Peak
+
+@Suite("OutputGate — loudest sample")
+struct OutputGatePeakTests {
+    @Test("Sound on any one channel opens the gate, silence does not", arguments: [
+        ([0, 0.5, 0, -0.25], 0.5), ([0.3, 0, 0, 0], 0.3), ([0, 0, 0, -2], 1), ([0, 0, 0, 0], 0),
+    ] as [([Float], Float)])
+    func peak(samples: [Float], expected: Float) {
+        var samples = samples
+        let peak = samples.withUnsafeMutableBytes { bytes in
+            var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
+            return withUnsafeMutablePointer(to: &list) { ProcessTapController.peak(of: UnsafeMutableAudioBufferListPointer($0)) }
+        }
+        #expect(peak == expected)
+    }
+}
 
 // MARK: - Armed phase
 

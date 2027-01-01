@@ -108,4 +108,53 @@ struct AirPlayConnectorTests {
         await connector.connect()
         #expect(connector.knownSpeakers == ["Bedroom"])
     }
+
+    @Test("Everything the Mac's Sound menu offers is listed, without this Mac, with an icon that fits")
+    func networkReceivers() {
+        let found: [(name: String, txt: [String: String])] = [
+            ("Samsung TV", ["model": "UCU7000", "integrator": "Samsung"]),
+            ("My Mac", ["model": "Mac14,10"]), ("My Mac", ["model": "Mac14,10"]),
+            ("Bedroom", ["model": "AudioAccessory5,1"]),
+            ("Left", ["model": "AudioAccessory5,1", "tsid": "1", "gpn": "Living Room"]),
+            ("Right", ["model": "AudioAccessory5,1", "tsid": "1", "gpn": "Living Room"]),
+        ]
+        #expect(AirPlayBrowser.receivers(from: found, thisMac: "My Mac") == [
+            .init(name: "Bedroom", symbol: "homepod.fill"), .init(name: "Living Room", symbol: "homepod.fill"),
+            .init(name: "Samsung TV", symbol: "tv"),
+        ])
+    }
+
+    @Test("Speakers on the network are offered next to the one used last")
+    func knownFromNetwork() {
+        let settings = makeSettings()
+        settings.appSettings.lastAirPlaySpeaker = "Bedroom"
+        let connector = AirPlayConnector(settings: settings, isConnected: { false })
+        connector.browser.update([.init(name: "Bedroom", symbol: "homepod.fill"), .init(name: "Samsung TV", symbol: "tv")])
+        #expect(connector.knownSpeakers == ["Bedroom", "Samsung TV"])
+        #expect(connector.symbol(for: "Samsung TV") == "tv")
+    }
+
+    @Test("Moving to another speaker only succeeds once the connection has changed")
+    func switchesSpeaker() async {
+        let settings = makeSettings()
+        settings.appSettings.lastAirPlaySpeaker = "Bedroom"
+        var session = "one", next = "one"
+        let connector = AirPlayConnector(settings: settings, isConnected: { true }, session: { session },
+                                         connectSpeaker: { _ in session = next; return .success(()) },
+                                         requestTrust: {}, connectTimeout: .milliseconds(300))
+        await connector.connect("Samsung TV")
+        #expect(connector.errorMessage?.contains("did not connect") == true)
+        #expect(settings.appSettings.lastAirPlaySpeaker == "Bedroom")
+        next = "two"
+        await connector.connect("Samsung TV")
+        #expect(connector.phase == .idle)
+        #expect(settings.appSettings.lastAirPlaySpeaker == "Samsung TV")
+    }
+
+    @Test("A different apostrophe or space is still the same speaker")
+    func sameSpeaker() {
+        #expect(SoundSettingsAirPlay.isSameSpeaker("Myra\u{2019}s Tv", "Myra s Tv"))
+        #expect(!SoundSettingsAirPlay.isSameSpeaker("Bedroom", "Bedroom 2"))
+        #expect(!SoundSettingsAirPlay.isSameSpeaker("!", "?"))
+    }
 }
